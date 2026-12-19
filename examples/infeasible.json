@@ -1,0 +1,8 @@
+{
+  "margins": {
+    "upstream": {"family": "lognormal", "sigma": 1, "median": 1},
+    "downstream": {"family": "lognormal", "sigma": 1, "median": 1}
+  },
+  "observed_pearson": [[1, -0.8], [-0.8, 1]],
+  "latent_ar": [0.55, 0.55]
+}

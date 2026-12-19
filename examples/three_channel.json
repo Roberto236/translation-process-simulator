@@ -1,0 +1,9 @@
+{
+  "margins": {
+    "flow": {"family": "gamma", "shape": 2.8, "scale": 3},
+    "load": {"family": "lognormal", "sigma": 0.65, "median": 45},
+    "offset": {"family": "normal", "mean": -1, "sd": 0.3}
+  },
+  "observed_pearson": [[1, 0.35, -0.15], [0.35, 1, 0.25], [-0.15, 0.25, 1]],
+  "latent_ar": [0.72, 0.61, 0.55]
+}
