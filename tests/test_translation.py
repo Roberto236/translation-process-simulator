@@ -2,7 +2,13 @@ import unittest
 
 import numpy as np
 
-from translation import calibrate, make_margin, simulate, stationary_factors, translate
+from translation_series.translation import (
+    calibrate,
+    make_margin,
+    simulate,
+    stationary_factors,
+    translate,
+)
 
 
 class TranslationChecks(unittest.TestCase):
@@ -16,8 +22,7 @@ class TranslationChecks(unittest.TestCase):
         margins = [make_margin({"family": "lognormal", "sigma": 0.7, "median": 2})] * 2
         target = 0.6
         matrix, _ = calibrate(margins, [[1, target], [target, 1]])
-        self.assertAlmostEqual(matrix[0, 1], np.log1p(target * np.expm1(0.7 ** 2)) / 0.7 ** 2,
-                               places=7)
+        self.assertAlmostEqual(matrix[0, 1], np.log1p(target * np.expm1(0.7**2)) / 0.7**2, places=7)
         with self.assertRaisesRegex(ValueError, "outside"):
             calibrate(margins, [[1, -0.8], [-0.8, 1]])
 

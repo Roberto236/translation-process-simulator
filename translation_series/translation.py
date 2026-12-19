@@ -3,11 +3,16 @@ from itertools import combinations
 import numpy as np
 from scipy.optimize import brentq
 from scipy.special import ndtr, roots_hermitenorm
-from scipy.stats import gamma, lognorm, norm
+from scipy.stats import gamma, lognorm, norm, t
 
 
 def make_margin(spec):
     family = spec["family"]
+    if family == "student_t":
+        df = float(spec["df"])
+        if not np.isfinite(df) or df <= 2:
+            raise ValueError("Student t requires df > 2 for finite variance")
+        return t(df=df, scale=np.sqrt((df - 2) / df))
     if family == "gamma":
         shape, scale = float(spec["shape"]), float(spec["scale"])
         if not np.isfinite([shape, scale]).all() or min(shape, scale) <= 0:
@@ -30,8 +35,11 @@ def translate(margin, latent):
     latent = np.asarray(latent)
     # Use survival probabilities above zero to keep the upper tail numerically open.
     smallest = np.finfo(float).tiny
-    return np.where(latent <= 0, margin.ppf(np.maximum(ndtr(latent), smallest)),
-                    margin.isf(np.maximum(ndtr(-latent), smallest)))
+    return np.where(
+        latent <= 0,
+        margin.ppf(np.maximum(ndtr(latent), smallest)),
+        margin.isf(np.maximum(ndtr(-latent), smallest)),
+    )
 
 
 def validate_correlation(matrix, d):
@@ -45,6 +53,13 @@ def validate_correlation(matrix, d):
     if np.max(np.abs(matrix)) > 1 + 1e-10 or np.linalg.eigvalsh(matrix)[0] < -1e-10:
         raise ValueError("requested correlation matrix must be positive semidefinite")
     return matrix
+
+
+def _factor(matrix, label):
+    values, vectors = np.linalg.eigh(matrix)
+    if values[0] < -1e-9:
+        raise ValueError(f"{label} is indefinite (smallest eigenvalue {values[0]:.4g})")
+    return vectors * np.sqrt(np.maximum(values, 0))
 
 
 def calibrate(margins, target, order=32):
@@ -63,13 +78,18 @@ def calibrate(margins, target, order=32):
 
     result = np.eye(len(margins))
     bounds = {}
+    # If the rule misses a sizable part of a heavy tail, pairwise bounds and
+    # the implied latent correlation can both look plausible but be wrong.
+    for j in range(len(margins)):
+        if len(margins) > 1 and not np.isclose(w @ standardized(j, x) ** 2, 1, rtol=1e-6, atol=0):
+            raise ValueError(f"quadrature misses variance for channel {j}; increase order")
     for i, j in combinations(range(len(margins)), 2):
         first = standardized(i, x)
 
         def observed(rho):
             if abs(rho) == 1:
                 return float(w @ (first * standardized(j, rho * x)))
-            second = rho * x[:, None] + np.sqrt(1 - rho ** 2) * x[None, :]
+            second = rho * x[:, None] + np.sqrt(1 - rho**2) * x[None, :]
             return float((w * first) @ standardized(j, second) @ w)
 
         lower, upper = observed(-1), observed(1)
@@ -78,7 +98,9 @@ def calibrate(margins, target, order=32):
         bounds[f"{i},{j}"] = [lower, upper]
         proposed = target[i, j]
         if not lower - 1e-8 <= proposed <= upper + 1e-8:
-            raise ValueError(f"Pair {(i, j)} target {proposed:g} outside [{lower:.5f}, {upper:.5f}]")
+            raise ValueError(
+                f"Pair {(i, j)} target {proposed:g} outside [{lower:.5f}, {upper:.5f}]"
+            )
         if abs(proposed - lower) <= 1e-8:
             rho = -1.0
         elif abs(proposed - upper) <= 1e-8:
@@ -86,33 +108,47 @@ def calibrate(margins, target, order=32):
         else:
             rho = brentq(lambda r: observed(r) - proposed, -1, 1, xtol=1e-10)
         result[i, j] = result[j, i] = rho
+    # Pairwise inversion does not guarantee a feasible joint Gaussian vector.
+    _factor(result, "latent correlation")
     return result, bounds
 
 
 def stationary_factors(correlation, phi):
+    correlation = validate_correlation(correlation, len(correlation))
     phi = np.asarray(phi, dtype=float)
     if phi.shape != (len(correlation),) or not np.isfinite(phi).all() or np.any(np.abs(phi) >= 1):
         raise ValueError("Each channel needs one latent AR coefficient strictly between -1 and 1")
     innovation = correlation * (1 - np.outer(phi, phi))
-    factors = []
-    for label, matrix in [("latent correlation", correlation), ("innovation covariance", innovation)]:
-        values, vectors = np.linalg.eigh(matrix)
-        if values[0] < -1e-9:
-            raise ValueError(f"{label} is indefinite (smallest eigenvalue {values[0]:.4g})")
-        factors.append(vectors * np.sqrt(np.maximum(values, 0)))
-    return factors
+    return _factor(correlation, "latent correlation"), _factor(innovation, "innovation covariance")
+
+
+def simulate_blocks(margins, correlation, phi, size, seed, block_size=8192):
+    """Yield (observations, latent states) without restarting the chain between blocks."""
+    if not margins or np.shape(correlation) != (len(margins), len(margins)):
+        raise ValueError("correlation must match the number of margins")
+    if any(not isinstance(n, (int, np.integer)) or n < 1 for n in (size, block_size)):
+        raise ValueError("size and block_size must be positive integers")
+    phi = np.asarray(phi, dtype=float)
+    initial, shock = stationary_factors(correlation, phi)
+    rng = np.random.default_rng(seed)
+    state = initial @ rng.standard_normal(len(margins))
+    for start in range(0, size, block_size):
+        count = min(block_size, size - start)
+        latent = np.empty((count, len(margins)))
+        first = int(start == 0)
+        if first:
+            latent[0] = state
+        noise = rng.standard_normal((count - first, len(margins)))
+        # Fixed reduction order keeps the random path independent of block size.
+        for step, draw in enumerate(np.einsum("ij,kj->ki", shock, noise), first):
+            state = phi * state + draw
+            latent[step] = state
+        output = np.column_stack([translate(m, latent[:, i]) for i, m in enumerate(margins)])
+        yield output, latent
 
 
 def simulate(margins, correlation, phi, size, seed):
-    if size < 2 or np.shape(correlation) != (len(margins), len(margins)):
-        raise ValueError("size must exceed one and correlation must match the number of margins")
-    phi = np.asarray(phi)
-    initial, shock = stationary_factors(correlation, phi)
-    rng = np.random.default_rng(seed)
-    latent = np.empty((size, len(margins)))
-    latent[0] = initial @ rng.standard_normal(len(margins))
-    innovations = rng.standard_normal((size - 1, len(margins))) @ shock.T
-    for time, step in enumerate(innovations, start=1):
-        latent[time] = phi * latent[time - 1] + step
-    output = np.column_stack([translate(margin, latent[:, i]) for i, margin in enumerate(margins)])
-    return output, latent
+    """Return the complete series for diagnostics on moderate-sized runs."""
+    if size < 2:
+        raise ValueError("size must exceed one")
+    return next(simulate_blocks(margins, correlation, phi, size, seed, size))

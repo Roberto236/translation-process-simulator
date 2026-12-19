@@ -16,8 +16,10 @@ def read_rows(path):
     with path.open(newline="") as stream:
         rows = list(csv.DictReader(stream))
     days = [date(1973, int(row["Month"]), int(row["Day"])).toordinal() for row in rows]
-    values = [[float(row[c]) if row[c].strip() not in {"", "NA", "NaN"} else np.nan
-               for c in CHANNELS] for row in rows]
+    values = [
+        [float(row[c]) if row[c].strip() not in {"", "NA", "NaN"} else np.nan for c in CHANNELS]
+        for row in rows
+    ]
     order = np.argsort(days)
     return np.array(days)[order], np.array(values)[order]
 
@@ -35,15 +37,21 @@ def summaries(days, values):
         adjacent = (np.diff(days) == 1) & present[1:] & present[:-1]
         raw = np.corrcoef(series[:-1][adjacent], series[1:][adjacent])[0, 1]
         normal = np.corrcoef(scores[:-1][adjacent], scores[1:][adjacent])[0, 1]
-        print(f"{channel:>5}: {adjacent.sum():3d} adjacent pairs; raw {raw:+.3f}, normal scores {normal:+.3f}")
+        print(
+            f"{channel:>5}: {adjacent.sum():3d} adjacent pairs; raw {raw:+.3f}, normal scores {normal:+.3f}"
+        )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--data", type=Path, default=Path("data/airquality.csv"))
+    parser.add_argument(
+        "--data",
+        type=Path,
+        default=Path(__file__).resolve().parent / "translation_series/data/airquality.csv",
+    )
     parser.add_argument("--refresh", action="store_true")
     args = parser.parse_args()
-    if args.refresh or not args.data.exists():
+    if args.refresh:
         with urlopen(URL, timeout=25) as response:
             body = response.read()
         args.data.parent.mkdir(parents=True, exist_ok=True)

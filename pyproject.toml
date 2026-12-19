@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=66"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "translation-process-simulator"
+version = "0.1.0"
+description = "Simulate stationary multichannel time series with prescribed marginal distributions and Pearson correlations."
+readme = "README.md"
+license = {file = "LICENSE"}
+requires-python = ">=3.9"
+dynamic = ["dependencies"]
+
+[project.scripts]
+translation-process-simulator = "translation_series.cli:main"
+
+[tool.setuptools]
+packages = ["translation_series"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools.package-data]
+translation_series = ["data/*.csv"]
+
+[tool.ruff]
+line-length = 100
