@@ -33,7 +33,7 @@ def make_margin(spec):
 
 def translate(margin, latent):
     latent = np.asarray(latent)
-    # Use survival probabilities above zero to keep the upper tail numerically open.
+    # ndtr(z) can round to 1 while ndtr(-z) still resolves the upper tail.
     smallest = np.finfo(float).tiny
     return np.where(
         latent <= 0,

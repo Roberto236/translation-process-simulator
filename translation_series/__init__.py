@@ -1,4 +1,4 @@
-"""Simulate stationary multichannel time series with prescribed marginal distributions and Pearson correlations."""
+"""Marginal transforms and correlation calibration for Gaussian AR(1) series."""
 
 from .translation import (
     calibrate,

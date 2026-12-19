@@ -1,30 +1,26 @@
 # Translation process simulator
 
-Simulate stationary time series with different marginal distributions and specified simultaneous Pearson correlations. Each channel follows a latent Gaussian AR(1) process and a monotone quantile transformation.
-
-## Run a simulation
+The [three-channel example](examples/three_channel.json) pairs a gamma flow series with a lognormal load series and a normal offset. It asks for a Pearson correlation of 0.35 between flow and load at the same time step.
 
 ```sh
 python -m pip install -e .
 python simulate.py examples/three_channel.json --size 20000 --seed 407 --out results
-python -m unittest discover -v
 ```
 
-Use Python 3.9 or later. The installed command is `translation-process-simulator`. The [configuration](examples/three_channel.json) lists the margins in column order. Available families are normal, lognormal, gamma and standardized Student t with more than two degrees of freedom.
+This run gives a sample correlation of 0.359. The simulated values are in `results/series.csv`. See `results/diagnostics.json` for the correlations and marginal quantiles.
 
-- `observed_pearson` specifies correlations after transformation.
-- `latent_ar` specifies lag-one coefficients before transformation.
-- `results/series.csv` contains the simulated channels. `results/diagnostics.json` compares requested and empirical quantiles and reports both kinds of correlations.
+Two settings in the JSON refer to different scales. `observed_pearson` applies to the output series. `latent_ar` controls the Gaussian AR(1) processes before the quantile transformation. For example, load has a latent coefficient of 0.61 and a sample lag-one correlation of about 0.55 after transformation.
 
-## Why a correlation request can fail
+## Two requests that fail
 
-The solver uses Gauss–Hermite quadrature and scalar root finding for each pair. It checks the resulting Gaussian correlation matrix and then the innovation covariance needed for stationarity. A poor marginal variance check stops calibration. Increase `--order` for difficult tails. Passing the check alone does not bound the remaining integration error.
+- [infeasible.json](examples/infeasible.json) asks for a correlation of −0.8 between two lognormal variables. With these margins the lowest possible correlation is about −0.368.
+- [jointly_infeasible.json](examples/jointly_infeasible.json) asks for −0.30 between each pair of three lognormal variables. Each pair works on its own. Together they require a Gaussian correlation matrix with a negative eigenvalue.
 
-[One example](examples/infeasible.json) requests an impossible pair. [Another](examples/jointly_infeasible.json) requests three lognormal correlations of −0.30. Every pair works in isolation, but the required Gaussian correlation matrix has a negative eigenvalue. Both inputs should produce an error.
+Calibration uses Gauss–Hermite quadrature for each pair, then checks the full correlation matrix and the innovation covariance. If the quadrature misses too much variance in a heavy tail, try increasing `--order`.
 
-## Work in blocks
+## Long runs
 
-The CLI keeps the full series for diagnostics. For long runs use the block iterator, which carries the last latent state across blocks.
+The command keeps the entire series for diagnostics. `simulate_blocks` carries the last Gaussian state from one block to the next. This example uses a standardized Student t margin, which requires more than two degrees of freedom.
 
 ```python
 from translation_series import make_margin, simulate_blocks
@@ -34,10 +30,10 @@ for observations, states in simulate_blocks(margins, [[1]], [0.5], 100000, seed=
     print(len(observations), observations.mean())
 ```
 
-An open question is how to request lag correlations on the observed scale while keeping the innovation matrix feasible.
+## Data and references
 
-## Data and attribution
+`python air_check.py` summarizes the 1973 [New York air quality data](https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/airquality.html) included here. Lag calculations skip gaps in the daily records. Add `--refresh` to download the CSV from [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/csv/datasets/airquality.csv).
 
-The simulation uses synthetic inputs. The optional `python air_check.py` summarizes the bundled [New York air quality readings](https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/airquality.html) from the R datasets collection. Adjacent-day statistics skip missing pairs. Only `--refresh` fetches a fresh copy from [Rdatasets](https://vincentarelbundock.github.io/Rdatasets/csv/datasets/airquality.csv).
+For a spatial application, see [Richardson (2022)](https://doi.org/10.1007/s13253-021-00458-y). The [MIT license](LICENSE) covers the code and excludes the air quality data.
 
-Background reading includes Richardson, *Spatial generalized linear models with non-Gaussian translation processes* (2022). The [MIT license](LICENSE) covers the code. The third-party air quality data are excluded.
+The package requires Python 3.9+ and installs `translation-process-simulator`. Run the tests with `python -m unittest discover -v`.
